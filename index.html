@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Wire Fault Distance Simulator — Fixed</title>
+
+<!-- Tailwind + GSAP CDNs -->
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+
+<style>
+  body{
+    background: radial-gradient(circle at 10% 10%, #3344c7 0%, #120943 55%);
+    color: #e6f3fb;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* wire look */
+  .wire-track {
+    height: 12px;
+    background: linear-gradient(90deg, #1f2937, #111827);
+    border-radius: 999px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
+  }
+  .wire-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg,#06b6d4,#f59e0b,#ef4444);
+    border-radius: 999px;
+    box-shadow: 0 8px 30px rgba(6,182,212,0.08);
+    transform-origin: left center;
+  }
+  .fault-marker {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ef4444;
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%,-50%);
+    box-shadow: 0 0 18px rgba(239,68,68,0.9), 0 0 36px rgba(239,68,68,0.25);
+    display: none;
+  }
+
+  /* digital meter */
+  .meter {
+    height: 12px; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,0.04);
+  }
+  .meter-bar { height:100%; width:0%; background:linear-gradient(90deg,#10b981,#06b6d4); }
+
+  .value {
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-6">
+
+  <div class="w-full max-w-3xl bg-slate-800/60 border border-slate-700 rounded-2xl p-6 shadow-xl">
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h1 class="text-2xl font-semibold text-cyan-300">Wire Fault Distance Simulator</h1>
+        <p class="text-sm text-slate-300 mt-1">Assumes copper wire (ρ = 0.0175 Ω·mm²/m) and default area 1 mm²</p>
+      </div>
+      <div class="text-sm text-slate-400"></div>
+    </div>
+
+    <!-- inputs -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+      <div>
+        <label class="text-xs text-slate-300">Good wire voltage (V)</label>
+        <input id="voltage" type="number" step="any" class="mt-1 w-full bg-slate-700/60 px-3 py-2 rounded text-white outline-none" placeholder="eg. 5">
+      </div>
+      <div>
+        <label class="text-xs text-slate-300">Total length (m)</label>
+        <input id="length" type="number" step="any" class="mt-1 w-full bg-slate-700/60 px-3 py-2 rounded text-white outline-none" placeholder="eg. 100">
+      </div>
+      <div>
+        <label class="text-xs text-slate-300">Faulty wire resistance (Ω)</label>
+        <input id="faultRes" type="number" step="any" class="mt-1 w-full bg-slate-700/60 px-3 py-2 rounded text-white outline-none" placeholder="eg. 2.5">
+      </div>
+      <div>
+        <label class="text-xs text-slate-300">Wire area (mm²)</label>
+        <input id="area" type="number" step="any" class="mt-1 w-full bg-slate-700/60 px-3 py-2 rounded text-white outline-none" value="1" placeholder="cross-sectional area mm²">
+      </div>
+    </div>
+
+    <div class="flex gap-3 mb-6">
+      <button id="calcBtn" class="px-4 py-2 bg-cyan-500 rounded text-black font-semibold hover:bg-cyan-400">Calculate</button>
+      <button id="resetBtn" class="px-4 py-2 bg-rose-500 rounded text-white hover:bg-rose-400">Reset</button>
+      <div id="note" class="ml-auto text-xs text-slate-300 italic"></div>
+    </div>
+
+    <!-- results area -->
+    <div id="resultsPanel" class="space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="p-4 bg-slate-700/30 rounded">
+          <div class="text-xs text-slate-300">Calculated / Expected</div>
+          <div class="mt-2 text-lg font-semibold">
+            Expected resistance: <span id="expectedRes" class="value text-cyan-300">—</span> Ω
+          </div>
+          <div class="mt-2 text-lg font-semibold">
+            Resistance / m: <span id="resPerM" class="value text-amber-300">—</span> Ω/m
+          </div>
+
+          <div class="mt-4">
+            <div class="text-xs text-slate-300 mb-2">Resistance meter</div>
+            <div class="meter">
+              <div id="meterBar" class="meter-bar"></div>
+            </div>
+            <div class="mt-2 text-sm text-slate-300">Measured (faulty) resistance: <span id="measRes" class="value text-rose-300">—</span> Ω</div>
+          </div>
+        </div>
+
+        <div class="p-4 bg-slate-700/30 rounded">
+          <div class="text-xs text-slate-300">Location</div>
+          <div class="mt-2 text-2xl font-bold text-amber-300" id="faultText">—</div>
+          <div class="mt-2 text-sm text-slate-400" id="faultStatus">—</div>
+        </div>
+      </div>
+
+      <!-- wire visualization -->
+      <div class="mt-2 p-4 bg-slate-700/20 rounded">
+        <div class="text-xs text-slate-300 mb-2">Wire visualization</div>
+        <div id="wireWrap" class="w-full h-12 flex items-center justify-center">
+          <div class="w-full max-w-full px-4">
+            <div class="wire-track" id="wireTrack">
+              <div class="wire-fill" id="wireFill"></div>
+              <div class="fault-marker" id="faultMarker" aria-hidden="true"></div>
+            </div>
+            <div class="flex justify-between text-xs text-slate-400 mt-2 px-1">
+              <div>0 m</div>
+              <div id="wireMid">—</div>
+              <div id="wireEnd">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+<script>
+  // constants
+  const resistivity = 0.0175; // ohm·mm²/m (copper)
+  const calcBtn = document.getElementById('calcBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const noteEl = document.getElementById('note');
+
+  calcBtn.addEventListener('click', onCalculate);
+  resetBtn.addEventListener('click', onReset);
+
+  function onCalculate(){
+    noteEl.textContent = '';
+    const V = parseFloat(document.getElementById('voltage').value);
+    const L = parseFloat(document.getElementById('length').value);
+    const Rf = parseFloat(document.getElementById('faultRes').value);
+    const area = parseFloat(document.getElementById('area').value) || 1;
+
+    if (isNaN(L) || L <= 0 || isNaN(Rf) || Rf < 0) {
+      alert('Please enter valid total length and faulty resistance values.');
+      return;
+    }
+
+    // resistance per meter (Ω/m) = resistivity(Ω·mm²/m) / area(mm²)
+    const R_per_m = resistivity / area;
+
+    // expected total resistance for full good wire
+    const R_expected = R_per_m * L;
+
+    // fault distance (meters) assuming Rf = R_per_m * L_fault
+    let L_fault = Rf / R_per_m;
+
+    // display computed values (to 3 decimals)
+    document.getElementById('expectedRes').textContent = R_expected.toFixed(3);
+    document.getElementById('resPerM').textContent = R_per_m.toFixed(6);
+    document.getElementById('measRes').textContent = Rf.toFixed(3);
+
+    // update meter animation: fraction relative to expected resistance (clamped 0..1)
+    const fraction = R_expected > 0 ? Math.min(Rf / R_expected, 1) : 0;
+    gsap.to('#meterBar', { width: (fraction*100)+'%', duration: 1.1, ease: "power2.out" });
+
+    // handle out-of-range cases
+    const faultTextEl = document.getElementById('faultText');
+    const faultStatusEl = document.getElementById('faultStatus');
+
+    if (L_fault <= 0.000001) {
+      faultTextEl.textContent = 'Fault at 0.00 m (near start)';
+      faultStatusEl.textContent = 'Measured resistance is extremely low — possible short to ground or measurement error.';
+    } else if (L_fault > L) {
+      // fault indicates resistance greater than full wire: cannot be inside length
+      faultTextEl.textContent = 'Fault Out of Range';
+      faultStatusEl.textContent = `Computed fault distance ${L_fault.toFixed(2)} m exceeds total length (${L} m). Check inputs or wire type.`;
+      animateWireAndMarker(L, L, L); // cap animation to end
+    } else {
+      faultTextEl.textContent = `${L_fault.toFixed(2)} m from start`;
+      faultStatusEl.textContent = `Estimated fault position based on R_fault / R_per_m`;
+      animateWireAndMarker(L_fault, L, L);
+    }
+
+    // update wire tick labels
+    document.getElementById('wireEnd').textContent = `${L} m`;
+    document.getElementById('wireMid').textContent = `${(L/2).toFixed(1)} m`;
+  }
+
+  function animateWireAndMarker(L_fault, L_total, originalL_total) {
+    // position calculations after layout
+    const wireTrack = document.getElementById('wireTrack');
+    const wireFill = document.getElementById('wireFill');
+    const faultMarker = document.getElementById('faultMarker');
+
+    // ensure marker visible
+    faultMarker.style.display = 'block';
+
+    // compute pixel positions
+    const trackRect = wireTrack.getBoundingClientRect();
+    const padLeft = 0; // no extra padding inside track
+    const usableWidth = trackRect.width; // full width
+
+    // clamp L_fault to [0, L_total]
+    let Lclamped = Math.max(0, Math.min(L_fault, L_total));
+    // fraction along wire
+    const frac = L_total > 0 ? (Lclamped / L_total) : 0;
+    const markerX = frac * usableWidth;
+
+    // animate fill to markerX (in percent)
+    const percent = Math.max(0, Math.min(frac*100, 100));
+    gsap.to(wireFill, { width: percent + '%', duration: 1.2, ease: "power2.out" });
+
+    // animate marker position with a bounce/pulse
+    gsap.to(faultMarker, { x: markerX, duration: 1.2, ease: "power2.out" });
+    gsap.fromTo(faultMarker, { scale: 0.6, opacity: 0.6 }, { scale: 1.15, opacity: 1, duration: 0.8, ease: "elastic.out(1, 0.5)" });
+    gsap.to(faultMarker, { boxShadow: "0 0 30px rgba(239,68,68,0.9)", repeat: -1, yoyo: true, duration: 1.5, ease: "sine.inOut" });
+
+    // small visual guard: if percentage is 100, nudge marker to end (prevent overflow)
+    if (percent >= 99.999) {
+      gsap.to(faultMarker, { x: usableWidth - 6, duration: 0.6, ease: "power2.out" });
+    }
+  }
+
+  function onReset(){
+    document.getElementById('voltage').value = '';
+    document.getElementById('length').value = '';
+    document.getElementById('faultRes').value = '';
+    document.getElementById('area').value = '1';
+    document.getElementById('expectedRes').textContent = '—';
+    document.getElementById('resPerM').textContent = '—';
+    document.getElementById('measRes').textContent = '—';
+    document.getElementById('faultText').textContent = '—';
+    document.getElementById('faultStatus').textContent = '—';
+    document.getElementById('wireEnd').textContent = '—';
+    document.getElementById('wireMid').textContent = '—';
+    document.getElementById('note').textContent = '';
+    gsap.to('#wireFill', { width: '0%', duration: 0.6, ease: "power2.out" });
+    gsap.killTweensOf('#faultMarker');
+    const marker = document.getElementById('faultMarker');
+    marker.style.display = 'none';
+    gsap.set(marker, { x: 0, scale: 1 });
+    gsap.to('#meterBar', { width: '0%', duration: 0.6 });
+  }
+</script>
+
+</body>
+</html>
